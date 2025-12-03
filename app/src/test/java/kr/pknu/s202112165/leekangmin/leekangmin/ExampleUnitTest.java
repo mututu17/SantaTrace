@@ -1,4 +1,4 @@
-package com.cookandroid.santatrace;
+package kr.pknu.s202112165.leekangmin.leekangmin;
 
 import org.junit.Test;
 

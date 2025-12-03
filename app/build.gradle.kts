@@ -3,11 +3,11 @@ plugins {
 }
 
 android {
-    namespace = "com.cookandroid.santatrace"
+    namespace = "kr.pknu.s202112165.leekangmin"
     compileSdk = 34
 
     defaultConfig {
-        applicationId = "com.cookandroid.santatrace"
+        applicationId = "kr.pknu.s202112165.leekangmin"
         minSdk = 24
         targetSdk = 34
         versionCode = 1

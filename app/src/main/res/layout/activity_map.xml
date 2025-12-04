@@ -55,7 +55,7 @@
 
     <!-- 하단 바(상세주소, 출발지/목적지 확정 버튼) -->
     <LinearLayout
-        android:id="@+id/bottomCard"
+        android:id="@+id/bottomBar"
         android:orientation="vertical"
         android:background="#FFFFFF"
         android:padding="16dp"
@@ -63,7 +63,7 @@
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:layout_gravity="bottom"
-        android:visibility="gone">
+        android:visibility="visible">
 
         <TextView
             android:id="@+id/txtAddressLine1"
@@ -75,7 +75,7 @@
             android:layout_height="wrap_content" />
 
         <Button
-            android:id="@+id/btnSetStartPoint"
+            android:id="@+id/btnSetPoint"
             android:text="이 위치로 출발지 설정"
             android:backgroundTint="#0A3D7E"
             android:textColor="#FFFFFF"
@@ -104,7 +104,7 @@
             android:layout_height="wrap_content" />
 
         <Button
-            android:id="@+id/btnShowBestPath"
+            android:id="@+id/btnShowOptimalRoute"
             android:text="최적 경로 표시"
             android:layout_weight="1"
             android:layout_width="0dp"

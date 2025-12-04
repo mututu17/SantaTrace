@@ -1,6 +1,7 @@
 package kr.pknu.s202112165.leekangmin;
 
 import android.Manifest;
+import android.animation.ValueAnimator;
 import android.content.pm.PackageManager;
 import android.location.Address;
 import android.location.Geocoder;
@@ -8,6 +9,7 @@ import android.location.Location;
 import android.graphics.BitmapFactory;
 import android.graphics.Bitmap;
 
+import android.media.MediaPlayer;
 import android.os.Bundle;
 import android.widget.*;
 import android.view.View;
@@ -36,6 +38,7 @@ public class MapActivity extends AppCompatActivity implements OnMapReadyCallback
     private TextView txtTopMessage;
     private Button btnAddDestination;
     private Button btnShowOptimalRoute;
+    private ImageButton startButton;
     private FusedLocationProviderClient fusedLocationClient;
 
     private enum Mode {SELECT_START, SELECT_DESTINATION}
@@ -51,6 +54,13 @@ public class MapActivity extends AppCompatActivity implements OnMapReadyCallback
 
     private List<Polyline> routePolylines = new ArrayList<>();
 
+    private Marker santaMarker;          // 산타 마커
+    private ValueAnimator santaAnimator; // 애니메이션 담당
+    private List<LatLng> currentRoutePath; // 계산된 전체 경로 좌표 리스트
+    private int currentPathIndex = 0;    // 현재 이동 중인 경로의 인덱스
+    private MediaPlayer mediaPlayer;
+    private boolean isPaused = false;    // 일시정지 상태 확인
+
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
@@ -64,6 +74,7 @@ public class MapActivity extends AppCompatActivity implements OnMapReadyCallback
         btnAddDestination = findViewById(R.id.btnAddDestination);
         btnShowOptimalRoute = findViewById(R.id.btnShowOptimalRoute);
         fusedLocationClient = LocationServices.getFusedLocationProviderClient(this);
+        startButton = findViewById(R.id.startButton);
 
         SupportMapFragment mapFragment =
                 (SupportMapFragment) getSupportFragmentManager().findFragmentById(R.id.mapFragment);
@@ -105,6 +116,31 @@ public class MapActivity extends AppCompatActivity implements OnMapReadyCallback
         btnShowOptimalRoute.setOnClickListener(v -> {
             destinationButtonWrapper.setVisibility(View.GONE);
             showOptimalRoute();
+        });
+
+        startButton.setOnClickListener(v -> {
+            // 애니메이션이 '진행 중'이고 '일시정지 상태가 아닐 때' -> 멈춰야 함
+            if (santaAnimator != null && santaAnimator.isRunning() && !isPaused) {
+                santaAnimator.pause();
+                if (mediaPlayer != null && mediaPlayer.isPlaying()) {
+                    mediaPlayer.pause();
+                }
+                isPaused = true;
+                startButton.setImageResource(R.drawable.play); // 멈췄으니 재생 버튼 보여주기
+            }
+            // '일시정지 상태'일 때 -> 다시 움직여야 함
+            else if (santaAnimator != null && isPaused) {
+                santaAnimator.resume();
+                if (mediaPlayer != null) {
+                    mediaPlayer.start();
+                }
+                isPaused = false;
+                startButton.setImageResource(R.drawable.pause); // 움직이니 일시정지 버튼 보여주기
+            }
+            // 애니메이션 시작 전이거나 종료된 상태 -> 새로 시작
+            else {
+                showStartDeliveryDialog();
+            }
         });
     }
 
@@ -160,6 +196,9 @@ public class MapActivity extends AppCompatActivity implements OnMapReadyCallback
             // destinationButtonWrapper가 보이면 지도 클릭 방지
             if (destinationButtonWrapper.getVisibility() == View.VISIBLE) {
                 return;  // 클릭 처리 중단
+            }
+            if (startButton.getVisibility() == View.VISIBLE) {
+                return;
             }
 
             int iconResId = (currentMode == Mode.SELECT_START)
@@ -225,54 +264,6 @@ public class MapActivity extends AppCompatActivity implements OnMapReadyCallback
         return totalDist;
     }
 
-    // 최적 경로를 저장할 리스트와 최소 거리 변수
-    private List<LatLng> bestRoute = null;
-    private double minDistance = Double.MAX_VALUE;
-
-    // TSP 알고리즘 실행 함수
-    private List<LatLng> solveTSP(LatLng start, List<LatLng> destinations) {
-        bestRoute = new ArrayList<>();
-        minDistance = Double.MAX_VALUE;
-
-        // 순열 생성 및 최단 거리 갱신 (재귀 함수 호출)
-        // 출발지는 고정, destinations 리스트의 순서를 바꿈
-        permute(new ArrayList<>(destinations), 0, start);
-
-        // 최적의 순서(bestRoute) 앞에 출발지를 붙여서 반환
-        List<LatLng> finalRoute = new ArrayList<>();
-        finalRoute.add(start);
-        if (bestRoute != null) {
-            finalRoute.addAll(bestRoute);
-        }
-        return finalRoute;
-    }
-
-    // 재귀적으로 순열을 생성하여 모든 경우의 수를 확인
-    private void permute(List<LatLng> arr, int k, LatLng startNode) {
-        // 모든 목적지의 순서가 결정되었을 때
-        if (k == arr.size()) {
-            // 현재 경로: 출발지 -> 순열로 섞인 목적지들
-            List<LatLng> currentRoute = new ArrayList<>();
-            currentRoute.add(startNode);
-            currentRoute.addAll(arr);
-
-            // 거리 계산
-            double currentDist = getTotalDistance(currentRoute);
-
-            // 현재 경로가 지금까지 발견한 것 중 가장 짧으면 갱신
-            if (currentDist < minDistance) {
-                minDistance = currentDist;
-                bestRoute = new ArrayList<>(arr); // 깊은 복사로 저장
-            }
-        } else {
-            for (int i = k; i < arr.size(); i++) {
-                Collections.swap(arr, i, k);
-                permute(arr, k + 1, startNode);
-                Collections.swap(arr, i, k); // 백트래킹 (원상복구)
-            }
-        }
-    }
-
     private void clearOldRoutes() {
         for (Polyline line : routePolylines) {
             line.remove();  // 지도에서 제거
@@ -299,7 +290,7 @@ public class MapActivity extends AppCompatActivity implements OnMapReadyCallback
             return;
         }
 
-        // 연산량이 너무 많아지는 것을 방지 (목적지 9개 이상이면 경고)
+        // 연산량이 너무 많아지는 것을 방지
         if (destinationPoints.size() > 9) {
             Toast.makeText(this, "경유지가 너무 많아 계산에 시간이 걸릴 수 있습니다.", Toast.LENGTH_LONG).show();
         }
@@ -307,13 +298,17 @@ public class MapActivity extends AppCompatActivity implements OnMapReadyCallback
         // 기존 경로 지우기
         clearOldRoutes();
 
-        // 1. TSP 알고리즘을 돌려 최적의 순서로 정렬된 좌표 리스트를 받음
-        // destinationPoints는 Stack이므로 List로 변환하여 전달
-        List<LatLng> optimizedPath = solveTSP(startPoint, new ArrayList<>(destinationPoints));
+        // RouteOptimizer 객체 생성
+        RouteOptimizer optimizer = new RouteOptimizer();
 
-        // 2. Polyline 그리기
+        // 최적 경로 계산 요청 (Stack -> List 변환해서 전달)
+        List<LatLng> optimizedPath = optimizer.solveTSP(startPoint, new ArrayList<>(destinationPoints));
+
+        currentRoutePath = optimizedPath;
+
+        // Polyline 그리기
         PolylineOptions options = new PolylineOptions()
-                .color(0xFF0A3D7E) // 짙은 파란색
+                .color(0xFFDC5B41)
                 .width(12f)
                 .geodesic(true);
 
@@ -324,12 +319,15 @@ public class MapActivity extends AppCompatActivity implements OnMapReadyCallback
         Polyline line = mMap.addPolyline(options);
         routePolylines.add(line);
 
-        // 3. 카메라 이동
+        // 카메라 이동
         zoomToFitRoute(optimizedPath);
 
-        // 4. (선택사항) 실제 거리 정보 알려주기
-        String distMsg = String.format(Locale.KOREA, "최적 경로안내 (총 %.2fkm)", minDistance / 1000.0);
+        // 거리 정보 토스트
+        String distMsg = String.format(Locale.KOREA, "최적 경로안내 (총 %.2fkm)", optimizer.getMinDistanceInKm());
         Toast.makeText(this, distMsg, Toast.LENGTH_SHORT).show();
+        txtTopMessage.setText("준비 완료");
+        startButton.setVisibility(View.VISIBLE);
+        showStartDeliveryDialog();
     }
 
     private String[] getAddressFromLatLng(LatLng latLng) {
@@ -412,8 +410,22 @@ public class MapActivity extends AppCompatActivity implements OnMapReadyCallback
             }
 
             // 출발지도 선택 안 된 초기 상태 -> 앱 종료
-            super.getOnBackPressedDispatcher().onBackPressed(); // 또는 finish();
+            super.getOnBackPressedDispatcher().onBackPressed();
         });
+    }
+    private void showStartDeliveryDialog() {
+        new androidx.appcompat.app.AlertDialog.Builder(this)
+                .setTitle("배달 시작") // 팝업 제목
+                .setMessage("준비되셨나요? 선물을 배달하러 가요!") // 요청하신 문구
+                .setCancelable(false) // 바깥을 터치해도 안 꺼지게 설정
+                .setPositiveButton("확인", (dialog, which) -> {
+                    // 확인 버튼 클릭 시
+
+                    startButton.setImageResource(R.drawable.pause);
+                    startSantaDelivery(currentRoutePath);
+                })
+                .setNegativeButton("취소", (dialog, which) -> {})
+                .show();
     }
 
     @Override
@@ -429,6 +441,94 @@ public class MapActivity extends AppCompatActivity implements OnMapReadyCallback
             enableUserLocation();
         } else {
             Toast.makeText(this, "위치 권한이 필요합니다.", Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    // 배달 시작 초기화 함수
+    private void startSantaDelivery(List<LatLng> path) {
+        if (path == null || path.size() < 2) return;
+
+        currentRoutePath = path;
+        currentPathIndex = 0;
+        isPaused = false;
+
+        // 기존 산타 마커가 있으면 제거
+        if (santaMarker != null) santaMarker.remove();
+
+        // 시작 위치에 산타 생성
+        santaMarker = mMap.addMarker(new MarkerOptions()
+                        .position(path.get(0))
+                        .icon(getMarkerIcon(R.drawable.santaicon))
+                        .anchor(0.5f, 0.5f)
+                // .flat(true) 제거: 회전을 안 할 때는 눕히지 않고 세워두는 게 더 잘 보입니다.
+        );
+        if (mediaPlayer != null) { // 혹시 켜져있으면 초기화
+            mediaPlayer.release();
+        }
+        // mp3 파일 로드
+        mediaPlayer = MediaPlayer.create(this, R.raw.jinglebell);
+        mediaPlayer.setLooping(true); // 음악이 짧으면 반복 재생
+        mediaPlayer.start(); // 재생 시작
+
+        // 첫 번째 구간 애니메이션 시작
+        animatePathSegment();
+    }
+
+    // 구간별 이동 애니메이션 (수정됨)
+    private void animatePathSegment() {
+        // 도착했으면 종료
+        if (currentPathIndex >= currentRoutePath.size() - 1) {
+            startButton.setImageResource(R.drawable.gift);
+            startButton.setVisibility(View.INVISIBLE);
+            if (mediaPlayer != null) {
+                mediaPlayer.stop();    // 정지
+                mediaPlayer.release(); // 메모리 해제 (중요!)
+                mediaPlayer = null;
+            }
+            Toast.makeText(this, "선물 배달을 완료했습니다!", Toast.LENGTH_SHORT).show();
+            finish();
+            return;
+        }
+
+        LatLng start = currentRoutePath.get(currentPathIndex);
+        LatLng end = currentRoutePath.get(currentPathIndex + 1);
+
+        santaAnimator = ValueAnimator.ofFloat(0, 1);
+        santaAnimator.setDuration(10000);
+        santaAnimator.setInterpolator(new android.view.animation.LinearInterpolator());
+
+        santaAnimator.addUpdateListener(animation -> {
+            float v = animation.getAnimatedFraction();
+            double lng = v * end.longitude + (1 - v) * start.longitude;
+            double lat = v * end.latitude + (1 - v) * start.latitude;
+            LatLng newPos = new LatLng(lat, lng);
+
+            // 마커 위치 이동
+            santaMarker.setPosition(newPos);
+
+            // 카메라 이동 (최대 배율 유지)
+            mMap.moveCamera(CameraUpdateFactory.newLatLngZoom(newPos, 18f));
+        });
+
+        santaAnimator.addListener(new android.animation.AnimatorListenerAdapter() {
+            @Override
+            public void onAnimationEnd(android.animation.Animator animation) {
+                if (!isPaused && currentPathIndex < currentRoutePath.size() - 1) {
+                    currentPathIndex++;
+                    animatePathSegment();
+                }
+            }
+        });
+
+        santaAnimator.start();
+    }
+    @Override
+    protected void onDestroy() {
+        super.onDestroy();
+        // 앱 종료 시 음악이 켜져있으면 끄기
+        if (mediaPlayer != null) {
+            mediaPlayer.release();
+            mediaPlayer = null;
         }
     }
 }
